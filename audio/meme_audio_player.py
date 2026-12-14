@@ -12,6 +12,15 @@ from typing import Callable, Protocol
 from app.config import DEFAULT_SIX_SEVEN_AUDIO_PATH, MemeAudioConfig
 
 
+class AudioClipConfig(Protocol):
+    """Protocol shared by local audio clip configs (6-7 and HUSS)."""
+
+    enabled: bool
+    file_path: str
+    volume: float
+    cooldown_seconds: float
+
+
 class AudioSubprocessLike(Protocol):
     """Minimal subprocess protocol for testable audio playback."""
 
@@ -25,18 +34,22 @@ AudioPopenFactory = Callable[[list[str]], AudioSubprocessLike]
 
 
 class MemeAudioPlayer:
-    """Plays the local 6-7 meme audio clip asynchronously without overlap or TTS fallback."""
+    """Plays a dedicated local gesture audio clip asynchronously without overlap or TTS fallback."""
 
     def __init__(
         self,
-        config: MemeAudioConfig | None = None,
+        config: AudioClipConfig | None = None,
         popen_factory: AudioPopenFactory | None = None,
         on_playback_state: Callable[[bool, str | None], None] | None = None,
         on_error: Callable[[str], None] | None = None,
         time_fn: Callable[[], float] | None = None,
         afplay_available: bool | None = None,
+        clip_label: str = "6-7 meme audio",
+        default_path: Path = DEFAULT_SIX_SEVEN_AUDIO_PATH,
     ) -> None:
-        self.config = config or MemeAudioConfig()
+        self.config: AudioClipConfig = config or MemeAudioConfig()
+        self._clip_label = clip_label
+        self._default_path = default_path
         self._popen_factory: AudioPopenFactory = popen_factory or self._default_popen
         self._on_playback_state = on_playback_state
         self._on_error = on_error
@@ -69,41 +82,41 @@ class MemeAudioPlayer:
         with self._lock:
             return self._is_playing
 
-    def update_config(self, config: MemeAudioConfig) -> None:
+    def update_config(self, config: AudioClipConfig) -> None:
         """Update playback volume, cooldown, and audio path safely."""
         with self._lock:
             self.config = config
 
     def check_audio_file(self) -> tuple[bool, Path, str]:
-        """Validate that the configured local 6-7 audio file exists and is non-empty."""
+        """Validate that the configured local audio file exists and is non-empty."""
         with self._lock:
-            raw_path = self.config.file_path or str(DEFAULT_SIX_SEVEN_AUDIO_PATH)
+            raw_path = self.config.file_path or str(self._default_path)
         audio_path = Path(raw_path).expanduser()
         if not audio_path.exists():
             return (
                 False,
                 audio_path,
                 (
-                    f"6-7 meme audio file not found at:\n{audio_path}\n\n"
-                    "Place a legally obtained MP3 clip at 'assets/audio/six_seven.mp3' "
-                    "or choose a local audio file in the Audio panel."
+                    f"{self._clip_label} file not found at:\n{audio_path}\n\n"
+                    f"Place a legally obtained clip at '{audio_path.name}' inside 'assets/audio/' "
+                    "or select a local audio file in the Audio panel."
                 ),
             )
         if not audio_path.is_file():
             return (
                 False,
                 audio_path,
-                f"Configured 6-7 audio path is not a file: {audio_path}",
+                f"Configured {self._clip_label} path is not a file: {audio_path}",
             )
         try:
             if audio_path.stat().st_size <= 0:
                 return (
                     False,
                     audio_path,
-                    f"Configured 6-7 audio file is empty: {audio_path}",
+                    f"Configured {self._clip_label} file is empty: {audio_path}",
                 )
         except OSError as exc:
-            return False, audio_path, f"Unable to read 6-7 audio file: {exc}"
+            return False, audio_path, f"Unable to read {self._clip_label} file: {exc}"
         return True, audio_path, ""
 
     def play(self, *, force: bool = False) -> bool:
@@ -178,7 +191,7 @@ class MemeAudioPlayer:
 
     def _run_playback(self, audio_path: Path, volume: float) -> None:
         if self._on_playback_state is not None:
-            self._on_playback_state(True, f"Playing 6-7 audio ({audio_path.name})")
+            self._on_playback_state(True, f"Playing {self._clip_label} ({audio_path.name})")
 
         cmd = ["afplay", "-v", f"{volume:.2f}", str(audio_path)]
         error_to_report: str | None = None

@@ -21,5 +21,15 @@ else
     echo "==> Found existing MediaPipe model at $MODEL_PATH"
 fi
 
+POSE_MODEL_PATH="assets/models/pose_landmarker_lite.task"
+if [ ! -f "$POSE_MODEL_PATH" ]; then
+    echo "==> Downloading MediaPipe PoseLandmarker model for HUSS mode..."
+    mkdir -p assets/models
+    curl -L -o "$POSE_MODEL_PATH" \
+        "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+else
+    echo "==> Found existing PoseLandmarker model at $POSE_MODEL_PATH"
+fi
+
 echo "==> Setup complete! Launch the app with:"
 echo "    source .venv/bin/activate && python main.py"

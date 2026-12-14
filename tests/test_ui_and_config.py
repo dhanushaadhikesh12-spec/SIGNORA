@@ -1,4 +1,4 @@
-"""Smoke tests for configuration persistence and PySide6 UI components."""
+"""Smoke tests for configuration persistence and redesigned PySide6 UI pages."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from PySide6.QtWidgets import QApplication
 from app.config import AppConfig, RecognitionMode
 from detection.models import DetectionStatus, GestureDecision, GestureType
 from ui.main_window import MainWindow
-from ui.settings_dialog import SettingsDialog
 
 
 def _get_qapp() -> QApplication:
@@ -24,6 +23,7 @@ def _get_qapp() -> QApplication:
 
 def test_app_config_roundtrip(tmp_path: Path) -> None:
     cfg = AppConfig(mode=RecognitionMode.SIX_SEVEN)
+    cfg.camera.show_landmarks = False
     cfg.speech.cooldown_seconds = 2.75
     cfg.motion.min_normalized_amplitude = 0.55
     cfg.meme_audio.volume = 0.65
@@ -34,23 +34,52 @@ def test_app_config_roundtrip(tmp_path: Path) -> None:
 
     loaded = AppConfig.load(path)
     assert loaded.mode == RecognitionMode.SIX_SEVEN
+    assert loaded.camera.show_landmarks is False
     assert loaded.speech.cooldown_seconds == 2.75
     assert loaded.motion.min_normalized_amplitude == 0.55
     assert loaded.meme_audio.volume == 0.65
     assert loaded.meme_audio.cooldown_seconds == 3.25
 
 
-def test_main_window_lifecycle_and_panels() -> None:
+def test_main_window_navigation_modes_history_and_responsive_inspector() -> None:
     _get_qapp()
     win = MainWindow(config=AppConfig())
 
     try:
-        # Mode selection updates panel
+        win.show()
+
+        # Verify all 6 sidebar pages navigate cleanly
+        for key, title in (
+            ("dashboard", "Dashboard"),
+            ("live", "Live Recognition"),
+            ("gesture_settings", "Gesture Settings"),
+            ("audio_settings", "Audio Settings"),
+            ("history", "Recognition History"),
+            ("about", "About"),
+        ):
+            win.navigate_to(key)
+            assert win.page_title_lbl.text() == title
+            assert win._nav_buttons[key].isChecked() is True
+
+        # Return to Dashboard and test responsive inspector visibility
+        win.navigate_to("dashboard")
+        win.resize(1220, 780)
+        win._update_inspector_visibility()
+        assert win.inspector_panel.isVisible() is True
+
+        win.resize(920, 680)
+        win._update_inspector_visibility()
+        assert win.inspector_panel.isVisible() is False
+
+        # Test all three primary gesture modes
         win._on_mode_selected(RecognitionMode.FINGER_COUNT)
         assert win.config.mode == RecognitionMode.FINGER_COUNT
-        assert "FINGER COUNT" in win.result_panel.mode_badge.text()
+        win._on_mode_selected(RecognitionMode.SIX_SEVEN)
+        assert win.config.mode == RecognitionMode.SIX_SEVEN
+        win._on_mode_selected(RecognitionMode.HUSS)
+        assert win.config.mode == RecognitionMode.HUSS
 
-        # Simulate gesture decision update
+        # Simulate recognition result & history entry
         decision = GestureDecision(
             gesture_type=GestureType.FINGER_COUNT,
             label="THREE",
@@ -63,22 +92,16 @@ def test_main_window_lifecycle_and_panels() -> None:
             hands_detected=1,
             timestamp=1.0,
         )
-        win.result_panel.update_decision(decision, win.config.mode)
-        assert "THREE" in win.result_panel.headline_label.text()
-        assert win.result_panel.conf_value_lbl.text() == "92%"
+        win.live_page.update_decision(decision, RecognitionMode.FINGER_COUNT, time_str="00:45:00")
+        assert win.live_page.result_headline.text() == "THREE"
+        assert "92%" in win.live_page.result_conf_lbl.text()
 
-        # Activity history add & clear
-        win.history_panel.add_event("3", "THREE")
-        win.history_panel.add_event("6-7", "SIX SEVEN!", is_six_seven=True)
-        assert win.history_panel.list_widget.count() == 2
-        win.history_panel.clear()
-        assert win.history_panel.list_widget.count() == 0
-
-        # Settings dialog builds cleanly
-        dlg = SettingsDialog(win.config, ["Samantha", "Daniel"], win)
-        updated = dlg.result_config()
-        assert updated.detection.finger_stabilization_frames == win.config.detection.finger_stabilization_frames
-        assert updated.meme_audio.cooldown_seconds == win.config.meme_audio.cooldown_seconds
-        dlg.close()
+        win.live_page.add_recent_row("THREE", "00:45:00", "92%", "Spoken (TTS)")
+        win.history_page.add_event("THREE", "00:45:00", "92%", "Spoken (TTS)")
+        assert win.history_page.table.rowCount() == 1
+        assert win.history_page.table.columnCount() == 4
+        win.history_page.clear_entries()
+        win.live_page.clear_recent()
+        assert win.history_page.table.rowCount() == 0
     finally:
         win.close()

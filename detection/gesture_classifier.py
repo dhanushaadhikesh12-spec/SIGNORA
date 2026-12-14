@@ -7,13 +7,16 @@ from typing import Sequence
 
 from app.config import AppConfig, RecognitionMode
 from detection.finger_counter import FingerCounter
+from detection.huss_detector import HussDetector
 from detection.models import (
     DetectedHand,
+    DetectedPose,
     DetectionStatus,
     FINGER_NAMES,
     FingerCountResult,
     GestureDecision,
     GestureType,
+    HussAnalysis,
     MotionAnalysis,
     NUMBER_WORDS,
 )
@@ -21,7 +24,7 @@ from detection.motion_tracker import MotionTracker
 
 
 class GestureClassifier:
-    """Coordinates finger counting (1-5) and 6-7 motion detection with stabilization and cooldown."""
+    """Coordinates finger counting (1-5), 6-7 motion, and HUSS HUSS HUSS detection."""
 
     def __init__(self, config: AppConfig | None = None) -> None:
         self.config = config or AppConfig()
@@ -30,6 +33,7 @@ class GestureClassifier:
             min_hand_size=self.config.detection.min_hand_size_px_ratio,
         )
         self.motion_tracker = MotionTracker(self.config.motion)
+        self.huss_detector = HussDetector(self.config.huss)
 
         self._count_history: deque[int | None] = deque(
             maxlen=max(1, self.config.detection.finger_stabilization_frames)
@@ -37,6 +41,7 @@ class GestureClassifier:
         self._last_spoken_count: int | None = None
         self._last_count_speech_t: float = -1e9
         self._last_six_seven_t: float = -1e9
+        self._last_huss_t: float = -1e9
         self._suppress_fingers_until: float = -1e9
 
     def update_config(self, config: AppConfig) -> None:
@@ -45,6 +50,7 @@ class GestureClassifier:
         self.finger_counter.min_hand_confidence = config.detection.min_hand_detection_confidence
         self.finger_counter.min_hand_size = config.detection.min_hand_size_px_ratio
         self.motion_tracker.update_config(config.motion)
+        self.huss_detector.update_config(config.huss)
         new_len = max(1, config.detection.finger_stabilization_frames)
         if self._count_history.maxlen != new_len:
             self._count_history = deque(list(self._count_history)[-new_len:], maxlen=new_len)
@@ -55,18 +61,25 @@ class GestureClassifier:
         self._last_spoken_count = None
         self._last_count_speech_t = -1e9
         self._last_six_seven_t = -1e9
+        self._last_huss_t = -1e9
         self._suppress_fingers_until = -1e9
         self.motion_tracker.reset()
         self.motion_tracker.reset_cooldown()
+        self.huss_detector.reset()
+        self.huss_detector.reset_cooldown()
 
     def classify(
         self,
         hands: Sequence[DetectedHand],
         timestamp_s: float,
+        pose: DetectedPose | None = None,
     ) -> tuple[GestureDecision, list[FingerCountResult]]:
-        """Classify current frame's hands into stabilized gesture output and speech triggers."""
+        """Classify current frame's hands/pose into stabilized gesture output and triggers."""
         mode = self.config.mode
         empty_states = {name: False for name in FINGER_NAMES}
+
+        if mode == RecognitionMode.HUSS:
+            return self._classify_huss(hands, pose, timestamp_s, empty_states)
 
         if mode == RecognitionMode.IDLE:
             return (
@@ -276,4 +289,57 @@ class GestureClassifier:
                 timestamp=timestamp_s,
             ),
             finger_results,
+        )
+
+    def _classify_huss(
+        self,
+        hands: Sequence[DetectedHand],
+        pose: DetectedPose | None,
+        timestamp_s: float,
+        empty_states: dict[str, bool],
+    ) -> tuple[GestureDecision, list[FingerCountResult]]:
+        """Run independent HUSS HUSS HUSS temporal chest cross-uncross classification."""
+        huss_analysis: HussAnalysis = self.huss_detector.update(pose, hands, timestamp_s)
+
+        if huss_analysis.detected:
+            self._last_huss_t = timestamp_s
+            return (
+                GestureDecision(
+                    gesture_type=GestureType.HUSS,
+                    label="HUSS HUSS HUSS!",
+                    speech_text="HUSS HUSS HUSS!",
+                    should_speak=True,
+                    finger_count=None,
+                    finger_states=empty_states,
+                    confidence=huss_analysis.confidence,
+                    status=DetectionStatus.DETECTED,
+                    huss_analysis=huss_analysis,
+                    hands_detected=len(hands),
+                    timestamp=timestamp_s,
+                ),
+                [],
+            )
+
+        if pose is None:
+            status = DetectionStatus.NO_HAND
+        elif (timestamp_s - self._last_huss_t) < self.config.huss.cooldown_seconds:
+            status = DetectionStatus.COOLDOWN
+        else:
+            status = DetectionStatus.TRACKING
+
+        return (
+            GestureDecision(
+                gesture_type=GestureType.NONE,
+                label="HUSS HUSS HUSS!" if (timestamp_s - self._last_huss_t) < 1.2 else "",
+                speech_text="",
+                should_speak=False,
+                finger_count=None,
+                finger_states=empty_states,
+                confidence=huss_analysis.confidence,
+                status=status,
+                huss_analysis=huss_analysis,
+                hands_detected=len(hands),
+                timestamp=timestamp_s,
+            ),
+            [],
         )

@@ -13,8 +13,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = PROJECT_ROOT / "assets"
 AUDIO_ASSETS_DIR = ASSETS_DIR / "audio"
 DEFAULT_SIX_SEVEN_AUDIO_PATH = AUDIO_ASSETS_DIR / "six_seven.mp3"
+DEFAULT_HUSS_AUDIO_PATH = AUDIO_ASSETS_DIR / "huss_huss_huss.mp3"
 MODELS_DIR = ASSETS_DIR / "models"
 DEFAULT_HAND_MODEL_PATH = MODELS_DIR / "hand_landmarker.task"
+DEFAULT_POSE_MODEL_PATH = MODELS_DIR / "pose_landmarker_lite.task"
 DATA_DIR = PROJECT_ROOT / "data"
 DEFAULT_CALIBRATION_PATH = DATA_DIR / "calibration_profile.json"
 DEFAULT_SETTINGS_PATH = DATA_DIR / "user_settings.json"
@@ -26,6 +28,7 @@ class RecognitionMode(str, Enum):
     IDLE = "idle"
     FINGER_COUNT = "finger_count"
     SIX_SEVEN = "six_seven"
+    HUSS = "huss"
     BOTH = "both"
 
 
@@ -38,6 +41,7 @@ class CameraConfig:
     height: int = 720
     target_fps: int = 30
     mirror_horizontal: bool = True
+    show_landmarks: bool = True
 
 
 @dataclass
@@ -84,6 +88,36 @@ class SpeechConfig:
 
 
 @dataclass
+class PoseConfig:
+    """MediaPipe PoseLandmarker settings for upper-body forearm tracking."""
+
+    model_path: str = str(DEFAULT_POSE_MODEL_PATH)
+    min_pose_detection_confidence: float = 0.5
+    min_pose_presence_confidence: float = 0.5
+    min_tracking_confidence: float = 0.5
+    landmark_smoothing_min_cutoff: float = 1.8
+    landmark_smoothing_beta: float = 0.08
+
+
+@dataclass
+class HussConfig:
+    """HUSS HUSS HUSS chest cross-and-uncross temporal detection thresholds."""
+
+    window_seconds: float = 3.2
+    min_cycles: int = 2
+    cross_threshold: float = 0.08  # Normalized wrist separation <= cross_threshold => crossed
+    uncross_threshold: float = 0.38  # Normalized wrist separation >= uncross_threshold => uncrossed
+    min_separation_swing: float = 0.42
+    min_uncross_speed: float = 0.65  # Shoulder-widths per second
+    max_half_cycle_seconds: float = 1.25
+    max_cycle_gap_seconds: float = 1.6
+    max_chest_y_offset: float = 1.05
+    min_landmark_visibility: float = 0.4
+    min_confidence: float = 0.6
+    cooldown_seconds: float = 2.5
+
+
+@dataclass
 class MemeAudioConfig:
     """Local audio file playback settings for the 6-7 meme gesture."""
 
@@ -94,15 +128,28 @@ class MemeAudioConfig:
 
 
 @dataclass
+class HussAudioConfig:
+    """Local audio file playback settings for the HUSS HUSS HUSS gesture."""
+
+    enabled: bool = True
+    file_path: str = str(DEFAULT_HUSS_AUDIO_PATH)
+    volume: float = 0.9
+    cooldown_seconds: float = 2.5
+
+
+@dataclass
 class AppConfig:
     """Top-level configuration container."""
 
     mode: RecognitionMode = RecognitionMode.BOTH
     camera: CameraConfig = field(default_factory=CameraConfig)
     detection: DetectionConfig = field(default_factory=DetectionConfig)
+    pose: PoseConfig = field(default_factory=PoseConfig)
     motion: MotionConfig = field(default_factory=MotionConfig)
+    huss: HussConfig = field(default_factory=HussConfig)
     speech: SpeechConfig = field(default_factory=SpeechConfig)
     meme_audio: MemeAudioConfig = field(default_factory=MemeAudioConfig)
+    huss_audio: HussAudioConfig = field(default_factory=HussAudioConfig)
     max_history_items: int = 50
 
     def to_dict(self) -> dict[str, Any]:
@@ -124,9 +171,12 @@ class AppConfig:
             mode=mode,
             camera=_build_dc(CameraConfig, data.get("camera", {})),
             detection=_build_dc(DetectionConfig, data.get("detection", {})),
+            pose=_build_dc(PoseConfig, data.get("pose", {})),
             motion=_build_dc(MotionConfig, data.get("motion", {})),
+            huss=_build_dc(HussConfig, data.get("huss", {})),
             speech=_build_dc(SpeechConfig, data.get("speech", {})),
             meme_audio=_build_dc(MemeAudioConfig, data.get("meme_audio", {})),
+            huss_audio=_build_dc(HussAudioConfig, data.get("huss_audio", {})),
             max_history_items=int(data.get("max_history_items", 50)),
         )
 

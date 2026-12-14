@@ -18,6 +18,7 @@ from detection.gesture_classifier import GestureClassifier
 from detection.hand_detector import HAND_CONNECTIONS, HandDetector, HandDetectorError
 from detection.models import (
     DetectedHand,
+    DetectedPose,
     DetectionStatus,
     FingerCountResult,
     GestureDecision,
@@ -25,10 +26,17 @@ from detection.models import (
     INDEX_TIP,
     MIDDLE_TIP,
     PINKY_TIP,
+    POSE_LEFT_ELBOW,
+    POSE_LEFT_SHOULDER,
+    POSE_LEFT_WRIST,
+    POSE_RIGHT_ELBOW,
+    POSE_RIGHT_SHOULDER,
+    POSE_RIGHT_WRIST,
     RING_TIP,
     THUMB_TIP,
     WRIST,
 )
+from detection.pose_detector import PoseDetector, PoseDetectorError
 from utils.performance import PerformanceMonitor, PerformanceSnapshot
 
 
@@ -105,17 +113,21 @@ class FrameProcessorThread(QThread):
 
         camera = CameraManager(cfg.camera)
         detector: HandDetector | None = None
+        pose_detector: PoseDetector | None = None
         classifier = GestureClassifier(cfg)
         perf_mon = PerformanceMonitor(window_size=30)
 
         try:
             detector = HandDetector(cfg.detection)
+            pose_detector = PoseDetector(cfg.pose)
             camera.open()
-        except (HandDetectorError, CameraError) as exc:
+        except (HandDetectorError, PoseDetectorError, CameraError) as exc:
             self.camera_status_changed.emit(False, "Camera Error")
             self.error_occurred.emit(str(exc))
             if detector is not None:
                 detector.close()
+            if pose_detector is not None:
+                pose_detector.close()
             camera.close()
             self._running = False
             return
@@ -139,9 +151,17 @@ class FrameProcessorThread(QThread):
                 if reset_req:
                     classifier.reset()
                     detector.reset_smoothing()
+                    if pose_detector is not None:
+                        pose_detector.reset_smoothing()
 
                 # Sync dynamic config updates cleanly
-                if latest_cfg.mode != classifier.config.mode or latest_cfg.motion != classifier.config.motion or latest_cfg.detection != classifier.config.detection or latest_cfg.speech != classifier.config.speech:
+                if (
+                    latest_cfg.mode != classifier.config.mode
+                    or latest_cfg.motion != classifier.config.motion
+                    or latest_cfg.huss != classifier.config.huss
+                    or latest_cfg.detection != classifier.config.detection
+                    or latest_cfg.speech != classifier.config.speech
+                ):
                     classifier.update_config(AppConfig.from_dict(latest_cfg.to_dict()))
                 camera.config = latest_cfg.camera
 
@@ -161,6 +181,13 @@ class FrameProcessorThread(QThread):
                     continue
 
                 hands = detector.detect(frame, now_mono)
+                pose: DetectedPose | None = None
+                if (
+                    classifier.config.mode == RecognitionMode.HUSS
+                    and pose_detector is not None
+                    and not (self._calibration is not None and self._calibration.is_active)
+                ):
+                    pose = pose_detector.detect(frame, now_mono)
 
                 if self._calibration is not None and self._calibration.is_active:
                     finished = self._calibration.record(hands, now_mono)
@@ -193,18 +220,23 @@ class FrameProcessorThread(QThread):
                             classifier.motion_tracker.reset()
                         self.calibration_finished.emit(cal_result, cal_profile)
                 else:
-                    decision, finger_results = classifier.classify(hands, now_mono)
+                    decision, finger_results = classifier.classify(hands, now_mono, pose=pose)
 
                 proc_duration = time.perf_counter() - loop_start
                 perf = perf_mon.tick(proc_duration)
 
-                annotated = self._draw_overlays(
-                    frame=frame,
-                    hands=hands,
-                    finger_results=finger_results,
-                    decision=decision,
-                    mode=classifier.config.mode,
-                    fps=perf.fps,
+                annotated = (
+                    self._draw_overlays(
+                        frame=frame,
+                        hands=hands,
+                        finger_results=finger_results,
+                        decision=decision,
+                        mode=classifier.config.mode,
+                        fps=perf.fps,
+                        pose=pose,
+                    )
+                    if latest_cfg.camera.show_landmarks
+                    else frame
                 )
 
                 rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
@@ -224,6 +256,8 @@ class FrameProcessorThread(QThread):
             camera.close()
             if detector is not None:
                 detector.close()
+            if pose_detector is not None:
+                pose_detector.close()
             self.camera_status_changed.emit(False, "Stopped")
 
     @staticmethod
@@ -234,55 +268,67 @@ class FrameProcessorThread(QThread):
         decision: GestureDecision,
         mode: RecognitionMode,
         fps: float,
+        pose: DetectedPose | None = None,
     ) -> np.ndarray:
-        """Render futuristic landmark skeletons, raised finger highlights, brackets, and wrist trail."""
+        """Render clean, restrained landmark overlays matching the medium-blue utility palette."""
         out = frame.copy()
         h, w = out.shape[:2]
 
-        # Color palette (BGR in OpenCV)
-        electric_blue = (255, 200, 30)   # #1EC8FF
-        neon_purple = (247, 85, 168)     # #A855F7
-        emerald = (140, 235, 80)
-        dim_slate = (130, 130, 155)
-        white = (245, 248, 255)
+        # OpenCV uses BGR ordering
+        med_blue = (201, 120, 52)     # #3478C9
+        primary_blue = (181, 102, 40) # #2866B5
+        success_green = (83, 134, 35) # #238653
+        muted_slate = (150, 128, 113) # #718096
+        white = (255, 255, 255)
 
-        # Draw 6-7 wrist motion trail when available
-        if (
-            mode in (RecognitionMode.SIX_SEVEN, RecognitionMode.BOTH)
-            and decision.motion_analysis is not None
-            and len(decision.motion_analysis.wrist_trail) >= 2
-        ):
-            trail = decision.motion_analysis.wrist_trail
-            n_pts = len(trail)
-            for i in range(1, n_pts):
-                p1 = (int(trail[i - 1][0] * w), int(trail[i - 1][1] * h))
-                p2 = (int(trail[i][0] * w), int(trail[i][1] * h))
-                ratio = i / n_pts
-                color = (
-                    int(electric_blue[0] * ratio + neon_purple[0] * (1.0 - ratio)),
-                    int(electric_blue[1] * ratio + neon_purple[1] * (1.0 - ratio)),
-                    int(electric_blue[2] * ratio + neon_purple[2] * (1.0 - ratio)),
+        # Clean upper-body forearm tracking when HUSS mode is active
+        if mode == RecognitionMode.HUSS and pose is not None:
+            pts_p = pose.landmarks[:, :2]
+            vis = pose.visibility
+
+            def _pt(idx: int) -> tuple[int, int]:
+                return (
+                    int(np.clip(pts_p[idx, 0] * w, 0, w - 1)),
+                    int(np.clip(pts_p[idx, 1] * h, 0, h - 1)),
                 )
-                thickness = max(2, int(2 + 4 * ratio))
-                cv2.line(out, p1, p2, color, thickness, cv2.LINE_AA)
 
+            huss_info = decision.huss_analysis
+            crossed = bool(huss_info and huss_info.is_crossed)
+            arm_color = success_green if crossed else med_blue
+
+            pairs = (
+                (POSE_LEFT_SHOULDER, POSE_RIGHT_SHOULDER),
+                (POSE_LEFT_SHOULDER, POSE_LEFT_ELBOW),
+                (POSE_LEFT_ELBOW, POSE_LEFT_WRIST),
+                (POSE_RIGHT_SHOULDER, POSE_RIGHT_ELBOW),
+                (POSE_RIGHT_ELBOW, POSE_RIGHT_WRIST),
+            )
+            for a_i, b_i in pairs:
+                if vis[a_i] >= 0.35 and vis[b_i] >= 0.35:
+                    thick = 3 if a_i in (POSE_LEFT_ELBOW, POSE_RIGHT_ELBOW) else 2
+                    cv2.line(out, _pt(a_i), _pt(b_i), arm_color, thick, cv2.LINE_AA)
+
+            for joint_i in (
+                POSE_LEFT_SHOULDER,
+                POSE_RIGHT_SHOULDER,
+                POSE_LEFT_ELBOW,
+                POSE_RIGHT_ELBOW,
+                POSE_LEFT_WRIST,
+                POSE_RIGHT_WRIST,
+            ):
+                if vis[joint_i] >= 0.35:
+                    r = 6 if joint_i in (POSE_LEFT_WRIST, POSE_RIGHT_WRIST) else 4
+                    cv2.circle(out, _pt(joint_i), r, arm_color, -1, cv2.LINE_AA)
+                    cv2.circle(out, _pt(joint_i), r + 1, white, 1, cv2.LINE_AA)
+
+        # Hand skeleton & raised-finger indicators
         for idx, hand in enumerate(hands):
             pts = hand.landmarks[:, :2]
             px_pts = [(int(np.clip(x * w, 0, w - 1)), int(np.clip(y * h, 0, h - 1))) for x, y in pts]
 
-            # Corner-bracket bounding box
-            x1 = max(8, int(hand.bbox[0] * w) - 14)
-            y1 = max(8, int(hand.bbox[1] * h) - 14)
-            x2 = min(w - 8, int(hand.bbox[2] * w) + 14)
-            y2 = min(h - 8, int(hand.bbox[3] * h) + 14)
-            box_color = neon_purple if decision.gesture_type == GestureType.SIX_SEVEN else electric_blue
-            _draw_corner_brackets(out, x1, y1, x2, y2, box_color, length=20, thickness=2)
-
-            # Skeleton connections
             for start_i, end_i in HAND_CONNECTIONS:
-                cv2.line(out, px_pts[start_i], px_pts[end_i], electric_blue, 2, cv2.LINE_AA)
+                cv2.line(out, px_pts[start_i], px_pts[end_i], med_blue, 2, cv2.LINE_AA)
 
-            # Finger states for highlighting
             fc = finger_results[idx] if idx < len(finger_results) else None
             tip_indices = {tip_i: name for name, tip_i in _FINGER_TIP_MAP}
 
@@ -291,45 +337,16 @@ class FrameProcessorThread(QThread):
                     fname = tip_indices[lm_i]
                     is_up = bool(fc and fc.is_valid and fc.finger_states.get(fname, False))
                     if is_up:
-                        cv2.circle(out, pt, 12, neon_purple, 2, cv2.LINE_AA)
-                        cv2.circle(out, pt, 6, emerald, -1, cv2.LINE_AA)
+                        cv2.circle(out, pt, 7, success_green, -1, cv2.LINE_AA)
+                        cv2.circle(out, pt, 8, white, 1, cv2.LINE_AA)
                     else:
-                        cv2.circle(out, pt, 5, dim_slate, -1, cv2.LINE_AA)
+                        cv2.circle(out, pt, 4, muted_slate, -1, cv2.LINE_AA)
                 elif lm_i == WRIST:
-                    cv2.circle(out, pt, 8, neon_purple, -1, cv2.LINE_AA)
-                    cv2.circle(out, pt, 11, white, 1, cv2.LINE_AA)
+                    cv2.circle(out, pt, 6, primary_blue, -1, cv2.LINE_AA)
+                    cv2.circle(out, pt, 7, white, 1, cv2.LINE_AA)
                 else:
                     cv2.circle(out, pt, 3, white, -1, cv2.LINE_AA)
 
-            # Handedness + finger count tag near top of bracket
-            tag = hand.handedness
-            if fc and fc.is_valid:
-                tag = f"{hand.handedness} • {fc.count}"
-            cv2.putText(
-                out,
-                tag,
-                (x1, max(24, y1 - 8)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.55,
-                white,
-                2,
-                cv2.LINE_AA,
-            )
-
-        # Compact FPS pill in top-right of camera feed
-        fps_text = f"{fps:0.1f} FPS"
-        cv2.rectangle(out, (w - 118, 12), (w - 12, 42), (18, 21, 33), -1)
-        cv2.rectangle(out, (w - 118, 12), (w - 12, 42), electric_blue, 1)
-        cv2.putText(
-            out,
-            fps_text,
-            (w - 106, 33),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.55,
-            white,
-            1,
-            cv2.LINE_AA,
-        )
         return out
 
 

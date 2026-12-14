@@ -22,6 +22,11 @@ A real-time, 100% offline macOS desktop computer vision application built for Ap
   - Detects synchronized or alternating ("see-saw") two-hand vertical 6-7 motion to boost confidence while keeping single-hand usage effortless.
 - **Interactive 6-7 Calibration:**
   - Guides you through a 3.5-second demonstration of your personal 6-7 movement, derives customized amplitude/tempo thresholds, and persists only numerical thresholds locally.
+- **Mode D — HUSS HUSS HUSS Gesture:**
+  - Uses MediaPipe `PoseLandmarker` (`pose_landmarker_lite.task`) fused with hand wrist landmarks in an independent `HussDetector` (`detection/huss_detector.py`).
+  - Tracks shoulder-normalized signed wrist separation, forearm segment intersection, chest-zone framing, and uncrossing velocity over a rolling time window.
+  - Requires at least 2 rapid cross-and-uncross cycles in front of the chest (rejects static crossed arms, slow movements, and overhead arm waves).
+  - Plays `assets/audio/huss_huss_huss.mp3` asynchronously on recognition (never falls back to TTS; displays a clear error if missing).
 - **Dual Offline Audio System:**
   - **Finger Counting (1–5):** Uses macOS `say` (and `afplay` for scaled volume) on a non-blocking background thread.
   - **6-7 Meme Gesture:** Plays `assets/audio/six_seven.mp3` asynchronously via macOS `afplay` with dedicated volume, post-playback cooldown, overlap prevention, a **Test 6-7 Audio** button, and an **Add / Select Audio...** file importer. If the file is missing, the app displays a clear error instead of falling back to TTS.
@@ -60,17 +65,19 @@ A real-time, 100% offline macOS desktop computer vision application built for Ap
 │   ├── hand_detector.py         # MediaPipe HandLandmarker + One-Euro landmark smoothing
 │   ├── finger_counter.py        # Orientation-invariant 1–5 finger extension classifier
 │   ├── motion_tracker.py        # Rolling wrist tracker & 6-7 oscillation analyzer
+│   ├── huss_detector.py         # Independent HUSS HUSS HUSS chest cross-uncross detector
+│   ├── pose_detector.py         # MediaPipe PoseLandmarker wrapper for upper-body tracking
 │   ├── calibration.py           # Interactive 6-7 calibration & local JSON profile
 │   └── gesture_classifier.py    # Temporal stabilization, mode routing & cooldown arbitration
 ├── audio/
 │   ├── meme_audio_player.py     # Asynchronous 6-7 local MP3 playback via afplay
 │   └── speech_engine.py         # Non-blocking queued macOS `say` TTS for 1–5 fingers
 ├── ui/
-│   ├── main_window.py           # Main dashboard window & lifecycle management
-│   ├── camera_widget.py         # Welcome screen, live video canvas & gesture animations
-│   ├── dashboard.py             # Result, Control, Voice Output & Activity History panels
-│   ├── settings_dialog.py       # Advanced tuning dialog
-│   └── styles.py                # Dark charcoal / electric blue / purple stylesheet
+│   ├── main_window.py           # Sidebar navigation, top bar & layout orchestrator
+│   ├── camera_widget.py         # Clean rectangular webcam preview & camera selector
+│   ├── pages.py                 # Dashboard/Live, Gesture Settings, Audio Settings, History, About
+│   ├── inspector_panel.py       # Collapsible right-side live status inspector
+│   └── styles.py                # Clean white & medium-blue macOS utility stylesheet
 ├── utils/
 │   ├── smoothing.py             # One-Euro adaptive filter & EMA
 │   └── performance.py           # Rolling FPS, latency & memory monitor
@@ -83,9 +90,13 @@ A real-time, 100% offline macOS desktop computer vision application built for Ap
 │   ├── test_speech_engine.py
 │   └── test_ui_and_config.py
 └── assets/
-    ├── audio/six_seven.mp3      # User-supplied local 6-7 audio clip (see assets/audio/README.txt)
+    ├── audio/
+    │   ├── six_seven.mp3        # User-supplied 6-7 audio clip
+    │   └── huss_huss_huss.mp3   # User-supplied HUSS HUSS HUSS audio clip
     ├── icons/app_icon.svg
-    └── models/hand_landmarker.task
+    └── models/
+        ├── hand_landmarker.task
+        └── pose_landmarker_lite.task
 ```
 
 ---

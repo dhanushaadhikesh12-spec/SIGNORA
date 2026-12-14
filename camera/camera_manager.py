@@ -16,6 +16,19 @@ class CameraError(RuntimeError):
     """Raised when the webcam cannot be opened or read."""
 
 
+def list_available_cameras() -> list[tuple[int, str]]:
+    """Enumerate available video input devices using QtMultimedia with safe fallback."""
+    try:
+        from PySide6.QtMultimedia import QMediaDevices
+
+        devices = QMediaDevices.videoInputs()
+        if devices:
+            return [(idx, dev.description() or f"Camera {idx + 1}") for idx, dev in enumerate(devices)]
+    except Exception:
+        pass
+    return [(0, "Built-in Camera")]
+
+
 class CameraManager:
     """Manages OpenCV VideoCapture lifecycle, configuration, and graceful error handling."""
 

@@ -7,6 +7,7 @@ Press 'q' in the OpenCV window to quit, or 'r' to reset motion tracker.
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 import sys
@@ -21,30 +22,47 @@ os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "six_sev
 
 import cv2
 
-from app.config import AppConfig, RecognitionMode
+from app.config import AppConfig, DEFAULT_HUSS_AUDIO_PATH, RecognitionMode
 from audio.meme_audio_player import MemeAudioPlayer
 from audio.speech_engine import SpeechEngine
 from camera.camera_manager import CameraError, CameraManager
 from camera.frame_processor import FrameProcessorThread
 from detection.gesture_classifier import GestureClassifier
 from detection.hand_detector import HandDetector
+from detection.pose_detector import PoseDetector
 from utils.performance import PerformanceMonitor
 
 
 def main() -> int:
-    cfg = AppConfig(mode=RecognitionMode.BOTH)
+    parser = argparse.ArgumentParser(description="SIX SEVEN manual webcam test")
+    parser.add_argument(
+        "--mode",
+        choices=["both", "finger_count", "six_seven", "huss"],
+        default="both",
+        help="Recognition mode to test",
+    )
+    args = parser.parse_args()
+
+    cfg = AppConfig(mode=RecognitionMode(args.mode))
     detector = HandDetector(cfg.detection)
+    pose_detector = PoseDetector(cfg.pose)
     classifier = GestureClassifier(cfg)
     speech = SpeechEngine(cfg.speech)
     meme_audio = MemeAudioPlayer(
         cfg.meme_audio,
-        on_error=lambda err: print(f"[AUDIO ERROR] {err}", file=sys.stderr),
+        on_error=lambda err: print(f"[6-7 AUDIO ERROR] {err}", file=sys.stderr),
+    )
+    huss_audio = MemeAudioPlayer(
+        cfg.huss_audio,
+        on_error=lambda err: print(f"[HUSS AUDIO ERROR] {err}", file=sys.stderr),
+        clip_label="HUSS HUSS HUSS audio",
+        default_path=DEFAULT_HUSS_AUDIO_PATH,
     )
     perf_mon = PerformanceMonitor()
 
     try:
         with CameraManager(cfg.camera) as cam:
-            print("Camera open! Show 1-5 fingers or perform the 6-7 gesture. Press 'q' to quit.")
+            print(f"Camera open in mode={cfg.mode.value}! Press 'q' to quit, 'r' to reset.")
             while True:
                 t0 = time.perf_counter()
                 now = time.monotonic()
@@ -53,7 +71,8 @@ def main() -> int:
                     continue
 
                 hands = detector.detect(frame, now)
-                decision, finger_results = classifier.classify(hands, now)
+                pose = pose_detector.detect(frame, now) if cfg.mode == RecognitionMode.HUSS else None
+                decision, finger_results = classifier.classify(hands, now, pose=pose)
                 perf = perf_mon.tick(time.perf_counter() - t0)
 
                 if decision.should_speak and decision.speech_text:
@@ -62,8 +81,12 @@ def main() -> int:
                         speech.stop_current()
                         speech.clear_queue()
                         meme_audio.play()
+                    elif decision.gesture_type.value == "huss":
+                        speech.stop_current()
+                        speech.clear_queue()
+                        huss_audio.play()
                     else:
-                        if not meme_audio.is_playing:
+                        if not meme_audio.is_playing and not huss_audio.is_playing:
                             speech.speak(decision.speech_text)
 
                 vis = FrameProcessorThread._draw_overlays(
@@ -73,6 +96,7 @@ def main() -> int:
                     decision=decision,
                     mode=cfg.mode,
                     fps=perf.fps,
+                    pose=pose,
                 )
                 cv2.putText(
                     vis,
@@ -96,8 +120,10 @@ def main() -> int:
     finally:
         cv2.destroyAllWindows()
         detector.close()
+        pose_detector.close()
         speech.shutdown()
         meme_audio.shutdown()
+        huss_audio.shutdown()
 
     return 0
 

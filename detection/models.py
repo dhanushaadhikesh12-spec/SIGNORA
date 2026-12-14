@@ -19,6 +19,14 @@ MIDDLE_MCP, MIDDLE_PIP, MIDDLE_DIP, MIDDLE_TIP = 9, 10, 11, 12
 RING_MCP, RING_PIP, RING_DIP, RING_TIP = 13, 14, 15, 16
 PINKY_MCP, PINKY_PIP, PINKY_DIP, PINKY_TIP = 17, 18, 19, 20
 
+# MediaPipe Pose upper-body landmark indices used by HUSS detector
+POSE_LEFT_SHOULDER = 11
+POSE_RIGHT_SHOULDER = 12
+POSE_LEFT_ELBOW = 13
+POSE_RIGHT_ELBOW = 14
+POSE_LEFT_WRIST = 15
+POSE_RIGHT_WRIST = 16
+
 NUMBER_WORDS: dict[int, str] = {
     1: "ONE",
     2: "TWO",
@@ -34,6 +42,7 @@ class GestureType(str, Enum):
     NONE = "none"
     FINGER_COUNT = "finger_count"
     SIX_SEVEN = "six_seven"
+    HUSS = "huss"
 
 
 class DetectionStatus(str, Enum):
@@ -93,17 +102,44 @@ class MotionAnalysis:
 
 
 @dataclass
+class DetectedPose:
+    """Upper-body pose landmarks used for forearm/chest crossing analysis."""
+
+    landmarks: np.ndarray  # Shape (33, 3) normalized [x, y, z]
+    visibility: np.ndarray  # Shape (33,) visibility scores [0..1]
+    shoulder_width: float
+    chest_center: tuple[float, float]
+
+
+@dataclass
+class HussAnalysis:
+    """Output of the HUSS HUSS HUSS cross-and-uncross temporal detector."""
+
+    detected: bool
+    confidence: float
+    cycles_completed: int
+    is_crossed: bool
+    in_chest_zone: bool
+    wrist_separation: float
+    forearms_intersecting: bool
+    reason: str = ""
+    left_wrist_trail: list[tuple[float, float]] = field(default_factory=list)
+    right_wrist_trail: list[tuple[float, float]] = field(default_factory=list)
+
+
+@dataclass
 class GestureDecision:
     """Final output emitted by GestureClassifier for each processed frame."""
 
     gesture_type: GestureType
-    label: str  # e.g. "THREE", "SIX SEVEN!", or ""
-    speech_text: str  # Text to speak when triggered
+    label: str  # e.g. "THREE", "SIX SEVEN!", "HUSS HUSS HUSS!", or ""
+    speech_text: str  # Text or trigger label when triggered
     should_speak: bool
     finger_count: int | None
     finger_states: dict[str, bool]
     confidence: float
     status: DetectionStatus
     motion_analysis: MotionAnalysis | None = None
+    huss_analysis: HussAnalysis | None = None
     hands_detected: int = 0
     timestamp: float = 0.0
