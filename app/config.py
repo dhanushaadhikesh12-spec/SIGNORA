@@ -1,0 +1,158 @@
+"""Configuration models and persistence for SIX SEVEN."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ASSETS_DIR = PROJECT_ROOT / "assets"
+AUDIO_ASSETS_DIR = ASSETS_DIR / "audio"
+DEFAULT_SIX_SEVEN_AUDIO_PATH = AUDIO_ASSETS_DIR / "six_seven.mp3"
+MODELS_DIR = ASSETS_DIR / "models"
+DEFAULT_HAND_MODEL_PATH = MODELS_DIR / "hand_landmarker.task"
+DATA_DIR = PROJECT_ROOT / "data"
+DEFAULT_CALIBRATION_PATH = DATA_DIR / "calibration_profile.json"
+DEFAULT_SETTINGS_PATH = DATA_DIR / "user_settings.json"
+
+
+class RecognitionMode(str, Enum):
+    """Supported gesture recognition modes."""
+
+    IDLE = "idle"
+    FINGER_COUNT = "finger_count"
+    SIX_SEVEN = "six_seven"
+    BOTH = "both"
+
+
+@dataclass
+class CameraConfig:
+    """Webcam capture configuration."""
+
+    device_index: int = 0
+    width: int = 1280
+    height: int = 720
+    target_fps: int = 30
+    mirror_horizontal: bool = True
+
+
+@dataclass
+class DetectionConfig:
+    """MediaPipe and finger-counting configuration."""
+
+    model_path: str = str(DEFAULT_HAND_MODEL_PATH)
+    max_num_hands: int = 2
+    min_hand_detection_confidence: float = 0.6
+    min_hand_presence_confidence: float = 0.6
+    min_tracking_confidence: float = 0.55
+    landmark_smoothing_min_cutoff: float = 1.4
+    landmark_smoothing_beta: float = 0.05
+    finger_stabilization_frames: int = 5
+    min_hand_size_px_ratio: float = 0.08
+
+
+@dataclass
+class MotionConfig:
+    """6-7 meme vertical oscillation detection thresholds."""
+
+    window_seconds: float = 2.0
+    min_normalized_amplitude: float = 0.42
+    min_oscillation_cycles: int = 3  # Half-cycles (direction changes with sufficient swing)
+    min_frequency_hz: float = 0.9
+    max_frequency_hz: float = 5.5
+    max_lateral_ratio: float = 1.35
+    max_period_cv: float = 0.65
+    cooldown_seconds: float = 2.2
+    smoothing_alpha: float = 0.45
+    two_hand_bonus_enabled: bool = True
+    calibrated: bool = False
+
+
+@dataclass
+class SpeechConfig:
+    """macOS offline speech output settings for finger counting (1-5)."""
+
+    enabled: bool = True
+    voice: str = "Samantha"
+    rate_wpm: int = 195
+    volume: float = 0.9
+    cooldown_seconds: float = 1.5
+
+
+@dataclass
+class MemeAudioConfig:
+    """Local audio file playback settings for the 6-7 meme gesture."""
+
+    enabled: bool = True
+    file_path: str = str(DEFAULT_SIX_SEVEN_AUDIO_PATH)
+    volume: float = 0.9
+    cooldown_seconds: float = 2.0
+
+
+@dataclass
+class AppConfig:
+    """Top-level configuration container."""
+
+    mode: RecognitionMode = RecognitionMode.BOTH
+    camera: CameraConfig = field(default_factory=CameraConfig)
+    detection: DetectionConfig = field(default_factory=DetectionConfig)
+    motion: MotionConfig = field(default_factory=MotionConfig)
+    speech: SpeechConfig = field(default_factory=SpeechConfig)
+    meme_audio: MemeAudioConfig = field(default_factory=MemeAudioConfig)
+    max_history_items: int = 50
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize configuration to a plain dictionary."""
+        data = asdict(self)
+        data["mode"] = self.mode.value
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "AppConfig":
+        """Reconstruct AppConfig from a dictionary, ignoring unknown keys."""
+        mode_raw = data.get("mode", RecognitionMode.BOTH.value)
+        try:
+            mode = RecognitionMode(mode_raw)
+        except ValueError:
+            mode = RecognitionMode.BOTH
+
+        return cls(
+            mode=mode,
+            camera=_build_dc(CameraConfig, data.get("camera", {})),
+            detection=_build_dc(DetectionConfig, data.get("detection", {})),
+            motion=_build_dc(MotionConfig, data.get("motion", {})),
+            speech=_build_dc(SpeechConfig, data.get("speech", {})),
+            meme_audio=_build_dc(MemeAudioConfig, data.get("meme_audio", {})),
+            max_history_items=int(data.get("max_history_items", 50)),
+        )
+
+    def save(self, path: Path = DEFAULT_SETTINGS_PATH) -> None:
+        """Persist settings locally as JSON."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path = DEFAULT_SETTINGS_PATH) -> "AppConfig":
+        """Load settings from JSON if present, else return defaults."""
+        if not path.exists():
+            return cls()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return cls.from_dict(raw)
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            pass
+        return cls()
+
+
+def _build_dc(dc_cls: type[Any], values: dict[str, Any]) -> Any:
+    """Construct a dataclass instance filtering out unrecognized keys."""
+    if not isinstance(values, dict):
+        return dc_cls()
+    valid_fields = set(dc_cls.__dataclass_fields__.keys())
+    filtered = {k: v for k, v in values.items() if k in valid_fields}
+    return dc_cls(**filtered)

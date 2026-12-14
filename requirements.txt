@@ -1,0 +1,10 @@
+# Core Computer Vision & Numerical Processing
+mediapipe>=1.0.0
+opencv-python>=4.10.0
+numpy>=2.0.0
+
+# Desktop User Interface
+PySide6>=6.10.0
+
+# Testing
+pytest>=8.0.0
