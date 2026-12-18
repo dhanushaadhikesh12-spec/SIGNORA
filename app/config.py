@@ -1,4 +1,4 @@
-"""Configuration models and persistence for SIX SEVEN."""
+"""Configuration models and persistence for Signora."""
 
 from __future__ import annotations
 
@@ -17,8 +17,15 @@ DEFAULT_HUSS_AUDIO_PATH = AUDIO_ASSETS_DIR / "huss_huss_huss.mp3"
 MODELS_DIR = ASSETS_DIR / "models"
 DEFAULT_HAND_MODEL_PATH = MODELS_DIR / "hand_landmarker.task"
 DEFAULT_POSE_MODEL_PATH = MODELS_DIR / "pose_landmarker_lite.task"
+ASL_MODELS_DIR = PROJECT_ROOT / "models"
+DEFAULT_ASL_MODEL_PATH = ASL_MODELS_DIR / "asl_alphabet_model.joblib"
+DEFAULT_ASL_DYNAMIC_MODEL_PATH = ASL_MODELS_DIR / "asl_dynamic_model.joblib"
+DEFAULT_ASL_EXPERIMENTAL_MODEL_PATH = ASL_MODELS_DIR / "asl_experimental_user_model.joblib"
+DEFAULT_ASL_EVAL_REPORT_PATH = ASL_MODELS_DIR / "evaluation_report.json"
 DATA_DIR = PROJECT_ROOT / "data"
 DEFAULT_CALIBRATION_PATH = DATA_DIR / "calibration_profile.json"
+DEFAULT_ASL_PERSONALIZATION_PATH = DATA_DIR / "asl_personalization.json"
+DEFAULT_ASL_COLLECTED_PATH = DATA_DIR / "user_collected_samples.json"
 DEFAULT_SETTINGS_PATH = DATA_DIR / "user_settings.json"
 
 
@@ -30,6 +37,7 @@ class RecognitionMode(str, Enum):
     SIX_SEVEN = "six_seven"
     HUSS = "huss"
     BOTH = "both"
+    ASL = "asl"
 
 
 @dataclass
@@ -138,15 +146,45 @@ class HussAudioConfig:
 
 
 @dataclass
+class ASLConfig:
+    """Signora ASL sign recognition, personalization, smoothing, and voice settings."""
+
+    model_path: str = str(DEFAULT_ASL_MODEL_PATH)
+    dynamic_model_path: str = str(DEFAULT_ASL_DYNAMIC_MODEL_PATH)
+    personalization_path: str = str(DEFAULT_ASL_PERSONALIZATION_PATH)
+    confidence_threshold: float = 0.70
+    low_confidence_threshold: float = 0.42
+    prediction_smoothing_frames: int = 5
+    letter_insertion_delay_seconds: float = 0.85
+    duplicate_suppression_seconds: float = 0.90
+    hand_tracking_confidence: float = 0.60
+    canonicalize_left_hand: bool = True
+    personalization_enabled: bool = True
+    personalization_blend_weight: float = 0.45
+    multimodal_pose_enabled: bool = False
+    multimodal_face_enabled: bool = False
+    autocomplete_enabled: bool = True
+    speech_enabled: bool = True
+    auto_speak_confirmed: bool = False
+    speech_voice: str = "Samantha"
+    speech_rate_wpm: int = 185
+    speech_volume: float = 0.90
+
+
+@dataclass
 class AppConfig:
     """Top-level configuration container."""
 
-    mode: RecognitionMode = RecognitionMode.BOTH
+    mode: RecognitionMode = RecognitionMode.ASL
+    auto_start_camera: bool = False
+    theme: str = "Light"
+    saved_words: list[str] = field(default_factory=list)
     camera: CameraConfig = field(default_factory=CameraConfig)
     detection: DetectionConfig = field(default_factory=DetectionConfig)
     pose: PoseConfig = field(default_factory=PoseConfig)
     motion: MotionConfig = field(default_factory=MotionConfig)
     huss: HussConfig = field(default_factory=HussConfig)
+    asl: ASLConfig = field(default_factory=ASLConfig)
     speech: SpeechConfig = field(default_factory=SpeechConfig)
     meme_audio: MemeAudioConfig = field(default_factory=MemeAudioConfig)
     huss_audio: HussAudioConfig = field(default_factory=HussAudioConfig)
@@ -161,19 +199,26 @@ class AppConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "AppConfig":
         """Reconstruct AppConfig from a dictionary, ignoring unknown keys."""
-        mode_raw = data.get("mode", RecognitionMode.BOTH.value)
+        mode_raw = data.get("mode", RecognitionMode.ASL.value)
         try:
             mode = RecognitionMode(mode_raw)
         except ValueError:
-            mode = RecognitionMode.BOTH
+            mode = RecognitionMode.ASL
+
+        raw_saved = data.get("saved_words", [])
+        saved_words = [str(w).strip().upper() for w in raw_saved if str(w).strip()] if isinstance(raw_saved, list) else []
 
         return cls(
             mode=mode,
+            auto_start_camera=bool(data.get("auto_start_camera", False)),
+            theme=str(data.get("theme", "Light")),
+            saved_words=saved_words,
             camera=_build_dc(CameraConfig, data.get("camera", {})),
             detection=_build_dc(DetectionConfig, data.get("detection", {})),
             pose=_build_dc(PoseConfig, data.get("pose", {})),
             motion=_build_dc(MotionConfig, data.get("motion", {})),
             huss=_build_dc(HussConfig, data.get("huss", {})),
+            asl=_build_dc(ASLConfig, data.get("asl", {})),
             speech=_build_dc(SpeechConfig, data.get("speech", {})),
             meme_audio=_build_dc(MemeAudioConfig, data.get("meme_audio", {})),
             huss_audio=_build_dc(HussAudioConfig, data.get("huss_audio", {})),
@@ -199,10 +244,32 @@ class AppConfig:
         return cls()
 
 
+def _relocate_stale_path(val: Any) -> Any:
+    """Remap stale absolute paths from a renamed/moved repo folder onto current PROJECT_ROOT."""
+    if not isinstance(val, str) or not val:
+        return val
+    p = Path(val)
+    if p.exists():
+        return val
+    for anchor in ("models/", "assets/", "data/"):
+        idx = val.find(anchor)
+        if idx >= 0:
+            candidate = PROJECT_ROOT / val[idx:]
+            if candidate.exists() or anchor == "data/" or anchor == "models/":
+                return str(candidate)
+    return val
+
+
 def _build_dc(dc_cls: type[Any], values: dict[str, Any]) -> Any:
     """Construct a dataclass instance filtering out unrecognized keys."""
     if not isinstance(values, dict):
         return dc_cls()
     valid_fields = set(dc_cls.__dataclass_fields__.keys())
-    filtered = {k: v for k, v in values.items() if k in valid_fields}
+    filtered = {}
+    for k, v in values.items():
+        if k not in valid_fields:
+            continue
+        if k.endswith("_path") or k == "file_path":
+            v = _relocate_stale_path(v)
+        filtered[k] = v
     return dc_cls(**filtered)

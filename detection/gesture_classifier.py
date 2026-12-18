@@ -6,6 +6,8 @@ from collections import deque
 from typing import Sequence
 
 from app.config import AppConfig, RecognitionMode
+from asl.asl_detector import ASLDetector
+from asl.models import ASLModelStatus
 from detection.finger_counter import FingerCounter
 from detection.huss_detector import HussDetector
 from detection.models import (
@@ -34,6 +36,7 @@ class GestureClassifier:
         )
         self.motion_tracker = MotionTracker(self.config.motion)
         self.huss_detector = HussDetector(self.config.huss)
+        self.asl_detector = ASLDetector(self.config.asl)
 
         self._count_history: deque[int | None] = deque(
             maxlen=max(1, self.config.detection.finger_stabilization_frames)
@@ -51,6 +54,7 @@ class GestureClassifier:
         self.finger_counter.min_hand_size = config.detection.min_hand_size_px_ratio
         self.motion_tracker.update_config(config.motion)
         self.huss_detector.update_config(config.huss)
+        self.asl_detector.update_config(config.asl)
         new_len = max(1, config.detection.finger_stabilization_frames)
         if self._count_history.maxlen != new_len:
             self._count_history = deque(list(self._count_history)[-new_len:], maxlen=new_len)
@@ -67,6 +71,7 @@ class GestureClassifier:
         self.motion_tracker.reset_cooldown()
         self.huss_detector.reset()
         self.huss_detector.reset_cooldown()
+        self.asl_detector.reset()
 
     def classify(
         self,
@@ -80,6 +85,9 @@ class GestureClassifier:
 
         if mode == RecognitionMode.HUSS:
             return self._classify_huss(hands, pose, timestamp_s, empty_states)
+
+        if mode == RecognitionMode.ASL:
+            return self._classify_asl(hands, pose, timestamp_s, empty_states)
 
         if mode == RecognitionMode.IDLE:
             return (
@@ -339,6 +347,46 @@ class GestureClassifier:
                 status=status,
                 huss_analysis=huss_analysis,
                 hands_detected=len(hands),
+                timestamp=timestamp_s,
+            ),
+            [],
+        )
+
+    def _classify_asl(
+        self,
+        hands: Sequence[DetectedHand],
+        pose: DetectedPose | None,
+        timestamp_s: float,
+        empty_states: dict[str, bool],
+    ) -> tuple[GestureDecision, list[FingerCountResult]]:
+        """Run SIGNBRIDGE AI ASL alphabet & dynamic J/Z classification."""
+        asl_res = self.asl_detector.process(hands, timestamp_s, pose=pose)
+
+        if asl_res.inserted_letter:
+            status = DetectionStatus.DETECTED
+        elif asl_res.hands_detected == 0:
+            status = DetectionStatus.NO_HAND
+        elif asl_res.status_label == "LOW CONFIDENCE":
+            status = DetectionStatus.LOW_CONFIDENCE
+        elif asl_res.status_label == "STABILIZING":
+            status = DetectionStatus.STABILIZING
+        elif asl_res.model_status != ASLModelStatus.MODEL_LOADED and not asl_res.is_dynamic_motion:
+            status = DetectionStatus.IDLE
+        else:
+            status = DetectionStatus.TRACKING
+
+        return (
+            GestureDecision(
+                gesture_type=GestureType.ASL,
+                label=asl_res.current_letter,
+                speech_text="",
+                should_speak=False,
+                finger_count=None,
+                finger_states=empty_states,
+                confidence=asl_res.confidence,
+                status=status,
+                asl_result=asl_res,
+                hands_detected=asl_res.hands_detected,
                 timestamp=timestamp_s,
             ),
             [],

@@ -1,4 +1,4 @@
-"""Clean, light macOS productivity palette and Qt stylesheet for SIX SEVEN."""
+"""Clean, accessible light macOS visual design system and Qt stylesheet for Signora."""
 
 from __future__ import annotations
 
@@ -12,9 +12,11 @@ PALETTE = {
     "text_primary": "#172435",
     "text_secondary": "#718096",
     "border": "#DFE5ED",
-    "success": "#238653",
+    "success": "#248A55",
     "success_bg": "#E9F5EE",
-    "error": "#D94B4B",
+    "warning": "#C58A16",
+    "warning_bg": "#FEF5E7",
+    "error": "#C53C3C",
     "error_bg": "#FCECEC",
 }
 
@@ -22,7 +24,7 @@ LIGHT_STYLESHEET = f"""
 QMainWindow, QDialog, QWidget {{
     background-color: {PALETTE["bg_main"]};
     color: {PALETTE["text_primary"]};
-    font-family: ".AppleSystemUIFont", "SF Pro Text", "SF Pro Display", -apple-system, "Helvetica Neue", Arial, sans-serif;
+    font-family: ".AppleSystemUIFont", "Helvetica Neue", Arial, sans-serif;
     font-size: 13px;
 }}
 
@@ -140,6 +142,37 @@ QPushButton:pressed {{
 QPushButton:disabled {{
     color: {PALETTE["text_secondary"]};
     background-color: {PALETTE["bg_secondary"]};
+}}
+
+QPushButton:focus, QComboBox:focus, QLineEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+    border: 2px solid {PALETTE["primary_blue"]};
+}}
+
+QTabWidget::pane {{
+    border: none;
+    background: transparent;
+}}
+
+QTabBar::tab {{
+    background-color: {PALETTE["white"]};
+    color: {PALETTE["text_secondary"]};
+    border: 1px solid {PALETTE["border"]};
+    border-radius: 6px;
+    padding: 7px 14px;
+    margin-right: 6px;
+    font-weight: 500;
+}}
+
+QTabBar::tab:selected {{
+    background-color: {PALETTE["light_blue"]};
+    color: {PALETTE["primary_blue"]};
+    border-color: {PALETTE["medium_blue"]};
+    font-weight: 600;
+}}
+
+QTabBar::tab:hover:!selected {{
+    background-color: {PALETTE["bg_secondary"]};
+    color: {PALETTE["text_primary"]};
 }}
 
 QPushButton#PrimaryButton {{

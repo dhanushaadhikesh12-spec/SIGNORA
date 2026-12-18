@@ -37,7 +37,13 @@ htmlcov/
 
 # Local calibration & user data (privacy: keep local only)
 calibration_profile.json
-data/
+data/*
+!data/README.md
+models/*.joblib
+models/*.pkl
+models/*.keras
+models/*.h5
+models/*.json
 logs/
 *.log
 

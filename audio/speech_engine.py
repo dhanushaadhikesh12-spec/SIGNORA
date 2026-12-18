@@ -121,8 +121,11 @@ class SpeechEngine:
         text: str,
         *,
         force: bool = False,
+        voice_override: str | None = None,
+        rate_override: int | None = None,
+        volume_override: float | None = None,
     ) -> bool:
-        """Queue finger-count speech if enabled and outside cooldown/duplicate bounds."""
+        """Queue speech if enabled and outside cooldown/duplicate bounds."""
         clean_text = text.strip()
         if not clean_text or self._stop_event.is_set():
             return False
@@ -147,9 +150,9 @@ class SpeechEngine:
 
             req = SpeechRequest(
                 text=clean_text,
-                voice=cfg.voice,
-                rate_wpm=int(cfg.rate_wpm),
-                volume=float(cfg.volume),
+                voice=voice_override or cfg.voice,
+                rate_wpm=int(rate_override if rate_override is not None else cfg.rate_wpm),
+                volume=float(volume_override if volume_override is not None else cfg.volume),
                 timestamp=now,
             )
 

@@ -46,8 +46,13 @@ class LiveWorkspacePage(QWidget):
         root.setContentsMargins(20, 16, 20, 16)
         root.setSpacing(14)
 
-        # Large webcam preview (primary focus)
-        root.addWidget(self.camera_widget, stretch=3)
+        # Large webcam preview slot (hosts shared CameraWidget)
+        self.camera_slot = QFrame()
+        self.camera_slot.setStyleSheet("background: transparent; border: none;")
+        self.camera_slot_layout = QVBoxLayout(self.camera_slot)
+        self.camera_slot_layout.setContentsMargins(0, 0, 0, 0)
+        self.camera_slot_layout.addWidget(self.camera_widget)
+        root.addWidget(self.camera_slot, stretch=3)
 
         # Middle row: Recognition Result + Gesture Mode Selector
         mid_row = QHBoxLayout()
@@ -144,6 +149,7 @@ class LiveWorkspacePage(QWidget):
             (RecognitionMode.FINGER_COUNT, "FINGER COUNTING\nONE to FIVE"),
             (RecognitionMode.SIX_SEVEN, "SIX SEVEN\nUp / down hand gesture"),
             (RecognitionMode.HUSS, "HUSS HUSS HUSS\nChest cross & uncross"),
+            (RecognitionMode.ASL, "SIGN READER\nSignora A–Z"),
         ]
         for m, text in specs:
             btn = QPushButton(text)
@@ -190,6 +196,12 @@ class LiveWorkspacePage(QWidget):
         root.addWidget(self.recent_card)
 
         self.set_active_mode(initial_mode)
+
+    def attach_camera_widget(self, camera_widget: QWidget) -> None:
+        """Re-attach the shared CameraWidget when returning from ASL Reader."""
+        if camera_widget.parent() is not self.camera_slot:
+            self.camera_slot_layout.addWidget(camera_widget)
+        camera_widget.show()
 
     def set_dashboard_mode(self, is_dashboard: bool) -> None:
         self._dashboard_mode = is_dashboard
@@ -417,6 +429,31 @@ class GestureSettingsPage(QWidget):
         f3.addRow("Detector Cooldown (s):", self.huss_cooldown)
         layout.addWidget(c3)
 
+        # Card 4: Multimodal & Privacy (Phase 9 & 11)
+        c4 = QFrame()
+        c4.setObjectName("Card")
+        f4 = QFormLayout(c4)
+        f4.setContentsMargins(16, 14, 16, 14)
+        f4.setSpacing(10)
+        h4 = QLabel("ASL Multimodal & Local Privacy")
+        h4.setObjectName("CardHeading")
+        f4.addRow(h4)
+
+        self.multimodal_pose_chk = QCheckBox("Enable optional body pose cues in ASL mode (shoulder/wrist normalization)")
+        self.multimodal_pose_chk.setChecked(self._config.asl.multimodal_pose_enabled)
+        f4.addRow("", self.multimodal_pose_chk)
+
+        self.multimodal_face_chk = QCheckBox("Reserve non-identifying facial expression hooks (no user ID / cloud telemetry)")
+        self.multimodal_face_chk.setChecked(self._config.asl.multimodal_face_enabled)
+        f4.addRow("", self.multimodal_face_chk)
+
+        self.pers_blend_spin = QDoubleSpinBox()
+        self.pers_blend_spin.setRange(0.10, 0.80)
+        self.pers_blend_spin.setSingleStep(0.05)
+        self.pers_blend_spin.setValue(self._config.asl.personalization_blend_weight)
+        f4.addRow("Personalization Blend Weight:", self.pers_blend_spin)
+        layout.addWidget(c4)
+
         # Action row
         actions = QHBoxLayout()
         actions.addStretch()
@@ -447,6 +484,9 @@ class GestureSettingsPage(QWidget):
         self.huss_speed.setValue(config.huss.min_uncross_speed)
         self.huss_conf.setValue(config.huss.min_confidence)
         self.huss_cooldown.setValue(config.huss.cooldown_seconds)
+        self.multimodal_pose_chk.setChecked(config.asl.multimodal_pose_enabled)
+        self.multimodal_face_chk.setChecked(config.asl.multimodal_face_enabled)
+        self.pers_blend_spin.setValue(config.asl.personalization_blend_weight)
 
     def _apply(self) -> None:
         self._config.camera.mirror_horizontal = self.mirror_chk.isChecked()
@@ -462,6 +502,9 @@ class GestureSettingsPage(QWidget):
         self._config.huss.min_uncross_speed = float(self.huss_speed.value())
         self._config.huss.min_confidence = float(self.huss_conf.value())
         self._config.huss.cooldown_seconds = float(self.huss_cooldown.value())
+        self._config.asl.multimodal_pose_enabled = self.multimodal_pose_chk.isChecked()
+        self._config.asl.multimodal_face_enabled = self.multimodal_face_chk.isChecked()
+        self._config.asl.personalization_blend_weight = float(self.pers_blend_spin.value())
         self.settings_applied.emit(AppConfig.from_dict(self._config.to_dict()))
 
 
@@ -803,13 +846,13 @@ class AboutPage(QWidget):
         c1_lay = QVBoxLayout(card1)
         c1_lay.setContentsMargins(18, 16, 18, 16)
         c1_lay.setSpacing(8)
-        t1 = QLabel("SIX SEVEN — Hand & Gesture Recognition Utility")
+        t1 = QLabel("Signora — Sign. Understand. Communicate.")
         t1.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {PALETTE['text_primary']};")
         b1 = QLabel(
-            "A local, offline macOS computer vision desktop utility built with OpenCV, "
-            "MediaPipe Tasks (HandLandmarker & PoseLandmarker), NumPy, and PySide6.\n\n"
-            "All camera frames, landmark inference, calibration profiles, and audio playback "
-            "stay strictly on your Mac — no video is recorded or transmitted."
+            "An AI-powered sign language learning and communication assistant that helps people "
+            "recognize American Sign Language (ASL) hand signs, practice fingerspelling, build words, "
+            "and communicate through text and speech.\n\n"
+            "All camera frames, hand tracking, sign recognition, and speech stay private and offline on your Mac."
         )
         b1.setWordWrap(True)
         b1.setStyleSheet(f"color: {PALETTE['text_secondary']}; line-height: 1.45;")
@@ -822,12 +865,13 @@ class AboutPage(QWidget):
         c2_lay = QVBoxLayout(card2)
         c2_lay.setContentsMargins(18, 16, 18, 16)
         c2_lay.setSpacing(8)
-        t2 = QLabel("Supported Gesture Modes & Audio")
+        t2 = QLabel("Signora Features & Optional Modes")
         t2.setObjectName("CardHeading")
         b2 = QLabel(
-            "1. FINGER COUNTING (ONE to FIVE) — Orientation-invariant finger counting with offline macOS speech.\n"
-            "2. SIX SEVEN — Normalized wrist up/down oscillation detector playing assets/audio/six_seven.mp3.\n"
-            "3. HUSS HUSS HUSS — Temporal chest-level cross & rapid uncross detector playing assets/audio/huss_huss_huss.mp3."
+            "• Sign Reader: Real-time ASL alphabet recognition with word builder and spoken voice.\n"
+            "• Practice: Guided A–Z learning with encouraging feedback and progress tracking.\n"
+            "• My Words: Manage and save useful words for quick communication.\n"
+            "• Optional Extra Modes (Advanced): Finger Counting (1–5) and custom motion clip detectors."
         )
         b2.setWordWrap(True)
         b2.setStyleSheet(f"color: {PALETTE['text_primary']}; line-height: 1.5;")

@@ -1,1 +1,1 @@
-"""Application package for SIX SEVEN AI Gesture & Voice Recognition System."""
+"""Application package for Signora — AI-Powered Sign Language Learning and Communication."""

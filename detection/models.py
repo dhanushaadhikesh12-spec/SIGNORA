@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -43,6 +43,7 @@ class GestureType(str, Enum):
     FINGER_COUNT = "finger_count"
     SIX_SEVEN = "six_seven"
     HUSS = "huss"
+    ASL = "asl"
 
 
 class DetectionStatus(str, Enum):
@@ -141,5 +142,6 @@ class GestureDecision:
     status: DetectionStatus
     motion_analysis: MotionAnalysis | None = None
     huss_analysis: HussAnalysis | None = None
+    asl_result: Any = None
     hands_detected: int = 0
     timestamp: float = 0.0

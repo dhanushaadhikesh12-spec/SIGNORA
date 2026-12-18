@@ -1,5 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect x="4" y="4" width="120" height="120" rx="24" fill="#3478C9"/>
-  <rect x="12" y="12" width="104" height="104" rx="18" fill="#FFFFFF"/>
-  <text x="64" y="75" text-anchor="middle" font-family="SF Pro Display, -apple-system, Helvetica Neue, Arial, sans-serif" font-weight="700" font-size="34" fill="#2866B5">6·7</text>
+  <!-- Rounded app badge -->
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="#2866B5"/>
+  <!-- Speech bubble container -->
+  <path d="M30 28 H98 C104 28 108 32 108 38 V78 C108 84 104 88 98 88 H62 L44 102 V88 H30 C24 88 20 84 20 78 V38 C20 32 24 28 30 28 Z" fill="#FFFFFF"/>
+  <!-- Clean geometric signing open palm inside bubble -->
+  <g fill="#3478C9">
+    <!-- Palm -->
+    <rect x="46" y="54" width="24" height="22" rx="8"/>
+    <!-- Fingers -->
+    <rect x="45" y="38" width="4.5" height="20" rx="2.2"/>
+    <rect x="52" y="34" width="4.5" height="23" rx="2.2"/>
+    <rect x="59" y="35" width="4.5" height="22" rx="2.2"/>
+    <rect x="66" y="40" width="4.5" height="18" rx="2.2"/>
+    <!-- Thumb -->
+    <rect x="37" y="57" width="12" height="5" rx="2.5" transform="rotate(-24 43 59)"/>
+  </g>
+  <!-- Communication wave arcs -->
+  <path d="M77 50 C82 54 82 62 77 66" fill="none" stroke="#2866B5" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M84 44 C92 51 92 65 84 72" fill="none" stroke="#3478C9" stroke-width="3.5" stroke-linecap="round"/>
 </svg>

@@ -68,6 +68,7 @@ class CameraWidget(QFrame):
 
     start_camera_clicked = Signal()
     stop_camera_clicked = Signal()
+    restart_camera_clicked = Signal()
     camera_selected = Signal(int)
     show_landmarks_toggled = Signal(bool)
 
@@ -100,11 +101,16 @@ class CameraWidget(QFrame):
         self.set_cameras(cameras, selected_device)
         self.camera_combo.currentIndexChanged.connect(self._on_camera_combo_changed)
 
-        self.landmarks_chk = QCheckBox("Show Landmarks")
+        self.landmarks_chk = QCheckBox("Show Hand Outline")
         self.landmarks_chk.setChecked(show_landmarks)
         self.landmarks_chk.toggled.connect(self.show_landmarks_toggled.emit)
 
-        self.toggle_btn = QPushButton("Start Camera")
+        self.restart_btn = QPushButton("Restart")
+        self.restart_btn.setToolTip("Restart camera connection")
+        self.restart_btn.clicked.connect(self.restart_camera_clicked.emit)
+        self.restart_btn.setVisible(False)
+
+        self.toggle_btn = QPushButton("Turn Camera On")
         self.toggle_btn.setObjectName("PrimaryButton")
         self.toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggle_btn.clicked.connect(self._on_toggle_clicked)
@@ -114,6 +120,7 @@ class CameraWidget(QFrame):
         toolbar.addStretch()
         toolbar.addWidget(self.camera_combo)
         toolbar.addWidget(self.landmarks_chk)
+        toolbar.addWidget(self.restart_btn)
         toolbar.addWidget(self.toggle_btn)
         outer.addLayout(toolbar)
 
@@ -148,19 +155,19 @@ class CameraWidget(QFrame):
         empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.setSpacing(10)
 
-        self.empty_title = QLabel("Camera Preview Inactive")
+        self.empty_title = QLabel("Camera is off")
         self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_title.setStyleSheet(f"font-size: 16px; font-weight: 600; color: {PALETTE['text_primary']}; border: none;")
 
         self.empty_desc = QLabel(
-            "Start the webcam to enable local, offline hand and gesture tracking.\n"
-            "All processing stays on your Mac."
+            "Turn on your camera so Signora can see your hand signs.\n"
+            "Everything stays private on your Mac."
         )
         self.empty_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_desc.setWordWrap(True)
         self.empty_desc.setStyleSheet(f"font-size: 13px; color: {PALETTE['text_secondary']}; border: none;")
 
-        self.empty_cta = QPushButton("Start Camera")
+        self.empty_cta = QPushButton("Turn Camera On")
         self.empty_cta.setObjectName("PrimaryButton")
         self.empty_cta.setMinimumWidth(150)
         self.empty_cta.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -203,22 +210,23 @@ class CameraWidget(QFrame):
     def set_camera_running(self, running: bool, status_text: str | None = None) -> None:
         self._is_running = running
         self.camera_combo.setEnabled(not running)
+        self.restart_btn.setVisible(running)
         if running:
-            self.toggle_btn.setText("Stop Camera")
+            self.toggle_btn.setText("Turn Camera Off")
             self.toggle_btn.setObjectName("DangerButton")
             self._status_dot.setStyleSheet(f"color: {PALETTE['success']}; font-size: 11px;")
-            self._status_lbl.setText(status_text or "Connected")
+            self._status_lbl.setText(status_text or "Camera ready")
             self._status_lbl.setStyleSheet(f"color: {PALETTE['success']}; font-weight: 600; font-size: 12px;")
             self._stack.setCurrentIndex(1)
         else:
-            self.toggle_btn.setText("Start Camera")
+            self.toggle_btn.setText("Turn Camera On")
             self.toggle_btn.setObjectName("PrimaryButton")
             self.canvas.clear_frame()
             self._stack.setCurrentIndex(0)
-            is_err = bool(status_text and ("error" in status_text.lower() or "unavailable" in status_text.lower() or "permission" in status_text.lower()))
+            is_err = bool(status_text and ("error" in status_text.lower() or "unavailable" in status_text.lower() or "permission" in status_text.lower() or "problem" in status_text.lower()))
             color = PALETTE["error"] if is_err else PALETTE["text_secondary"]
             self._status_dot.setStyleSheet(f"color: {color}; font-size: 11px;")
-            self._status_lbl.setText(status_text or "Camera Off")
+            self._status_lbl.setText(status_text or "Camera off")
             self._status_lbl.setStyleSheet(f"color: {color}; font-weight: 600; font-size: 12px;")
 
         # Refresh stylesheet after dynamic objectName change
@@ -226,17 +234,17 @@ class CameraWidget(QFrame):
         self.toggle_btn.style().polish(self.toggle_btn)
 
     def show_unavailable(self, message: str) -> None:
-        self.empty_title.setText("Camera Unavailable")
+        self.empty_title.setText("Camera problem")
         self.empty_desc.setText(message)
-        self.set_camera_running(False, "Unavailable")
+        self.set_camera_running(False, "Camera unavailable")
 
     def show_ready(self) -> None:
-        self.empty_title.setText("Camera Preview Inactive")
+        self.empty_title.setText("Camera is off")
         self.empty_desc.setText(
-            "Start the webcam to enable local, offline hand and gesture tracking.\n"
-            "All processing stays on your Mac."
+            "Turn on your camera so Signora can see your hand signs.\n"
+            "Everything stays private on your Mac."
         )
-        self.set_camera_running(False, "Camera Off")
+        self.set_camera_running(False, "Camera off")
 
     def update_frame(self, image: QImage) -> None:
         if self._stack.currentIndex() != 1:

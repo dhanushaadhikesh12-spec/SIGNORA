@@ -2,6 +2,7 @@
 mediapipe>=1.0.0
 opencv-python>=4.10.0
 numpy>=2.0.0
+scikit-learn>=1.5.0
 
 # Desktop User Interface
 PySide6>=6.10.0

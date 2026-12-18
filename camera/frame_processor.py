@@ -65,6 +65,9 @@ class FrameProcessorThread(QThread):
     camera_status_changed = Signal(bool, str)
     calibration_progress = Signal(float, str)
     calibration_finished = Signal(object, object)  # CalibrationResult, CalibrationProfile | None
+    asl_model_reloaded = Signal(object, str)  # ASLModelStatus, message
+    asl_personalization_reloaded = Signal(object)  # list[str] calibrated letters
+    asl_samples_captured = Signal(object)  # dict {purpose, samples, last_label}
     error_occurred = Signal(str)
 
     def __init__(self, config: AppConfig, parent=None) -> None:
@@ -76,6 +79,12 @@ class FrameProcessorThread(QThread):
         self._cal_start_pending = False
         self._cal_duration = 3.5
         self._reset_requested = False
+        self._asl_reload_requested = False
+        self._asl_pers_reload_requested = False
+        self._asl_sample_target = 0
+        self._asl_sample_purpose = "personalization"
+        self._asl_sample_buffer: list[np.ndarray] = []
+        self._asl_sample_last_t = 0.0
 
     def update_config(self, config: AppConfig) -> None:
         """Thread-safely update runtime configuration."""
@@ -100,6 +109,28 @@ class FrameProcessorThread(QThread):
         """Request resetting motion/stabilization buffers."""
         with self._config_lock:
             self._reset_requested = True
+
+    def request_asl_model_reload(self) -> None:
+        """Request reloading the ASL classifier model on the worker thread."""
+        with self._config_lock:
+            self._asl_reload_requested = True
+
+    def request_personalization_reload(self) -> None:
+        """Request reloading adaptive ASL personalization profiles."""
+        with self._config_lock:
+            self._asl_pers_reload_requested = True
+
+    def request_asl_sample_capture(
+        self,
+        count: int = 5,
+        purpose: str = "personalization",
+    ) -> None:
+        """Capture `count` spaced live 96-dim ASL feature vectors from the camera."""
+        with self._config_lock:
+            self._asl_sample_target = max(1, int(count))
+            self._asl_sample_purpose = str(purpose)
+            self._asl_sample_buffer = []
+            self._asl_sample_last_t = 0.0
 
     def stop(self) -> None:
         """Signal the thread to stop and wait cleanly for resources to release."""
@@ -145,8 +176,12 @@ class FrameProcessorThread(QThread):
                     start_cal = self._cal_start_pending
                     cal_dur = self._cal_duration
                     reset_req = self._reset_requested
+                    asl_reload_req = self._asl_reload_requested
+                    asl_pers_reload_req = self._asl_pers_reload_requested
                     self._cal_start_pending = False
                     self._reset_requested = False
+                    self._asl_reload_requested = False
+                    self._asl_pers_reload_requested = False
 
                 if reset_req:
                     classifier.reset()
@@ -159,11 +194,20 @@ class FrameProcessorThread(QThread):
                     latest_cfg.mode != classifier.config.mode
                     or latest_cfg.motion != classifier.config.motion
                     or latest_cfg.huss != classifier.config.huss
+                    or latest_cfg.asl != classifier.config.asl
                     or latest_cfg.detection != classifier.config.detection
                     or latest_cfg.speech != classifier.config.speech
                 ):
                     classifier.update_config(AppConfig.from_dict(latest_cfg.to_dict()))
                 camera.config = latest_cfg.camera
+
+                if asl_reload_req:
+                    st, msg = classifier.asl_detector.reload_model(latest_cfg.asl.model_path)
+                    self.asl_model_reloaded.emit(st, msg)
+
+                if asl_pers_reload_req:
+                    letters = classifier.asl_detector.reload_personalization()
+                    self.asl_personalization_reloaded.emit(letters)
 
                 if start_cal:
                     self._calibration = CalibrationSession(duration_seconds=cal_dur)
@@ -183,9 +227,15 @@ class FrameProcessorThread(QThread):
                 hands = detector.detect(frame, now_mono)
                 pose: DetectedPose | None = None
                 if (
-                    classifier.config.mode == RecognitionMode.HUSS
-                    and pose_detector is not None
+                    pose_detector is not None
                     and not (self._calibration is not None and self._calibration.is_active)
+                    and (
+                        classifier.config.mode == RecognitionMode.HUSS
+                        or (
+                            classifier.config.mode == RecognitionMode.ASL
+                            and classifier.config.asl.multimodal_pose_enabled
+                        )
+                    )
                 ):
                     pose = pose_detector.detect(frame, now_mono)
 
@@ -221,6 +271,32 @@ class FrameProcessorThread(QThread):
                         self.calibration_finished.emit(cal_result, cal_profile)
                 else:
                     decision, finger_results = classifier.classify(hands, now_mono, pose=pose)
+
+                # Capture live ASL feature samples if requested for personalization or collection
+                with self._config_lock:
+                    sample_target = self._asl_sample_target
+                    sample_purpose = self._asl_sample_purpose
+                if sample_target > 0:
+                    feat = classifier.asl_detector.last_valid_features
+                    if feat is not None and (now_mono - self._asl_sample_last_t) >= 0.20:
+                        self._asl_sample_last_t = now_mono
+                        self._asl_sample_buffer.append(np.array(feat, dtype=np.float32))
+                        if len(self._asl_sample_buffer) >= sample_target:
+                            captured = list(self._asl_sample_buffer)
+                            with self._config_lock:
+                                self._asl_sample_target = 0
+                                self._asl_sample_buffer = []
+                            self.asl_samples_captured.emit(
+                                {
+                                    "purpose": sample_purpose,
+                                    "samples": captured,
+                                    "detected_letter": (
+                                        decision.asl_result.current_letter
+                                        if decision.asl_result is not None
+                                        else None
+                                    ),
+                                }
+                            )
 
                 proc_duration = time.perf_counter() - loop_start
                 perf = perf_mon.tick(proc_duration)

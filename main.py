@@ -1,4 +1,4 @@
-"""Entry point for SIX SEVEN — AI Gesture & Voice Recognition System."""
+"""Entry point for Signora — Sign. Understand. Communicate."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import tempfile
 
 def _ensure_mpl_cache() -> None:
     if "MPLCONFIGDIR" not in os.environ:
-        mpl_cache = Path(tempfile.gettempdir()) / "six_seven_mpl_cache"
+        mpl_cache = Path(tempfile.gettempdir()) / "signora_mpl_cache"
         mpl_cache.mkdir(parents=True, exist_ok=True)
         os.environ["MPLCONFIGDIR"] = str(mpl_cache)
 

@@ -17,7 +17,32 @@ class CameraError(RuntimeError):
 
 
 def list_available_cameras() -> list[tuple[int, str]]:
-    """Enumerate available video input devices using QtMultimedia with safe fallback."""
+    """Enumerate available video input devices safely without initializing QtMultimedia."""
+    if sys.platform == "darwin":
+        import json
+        import subprocess
+
+        try:
+            proc = subprocess.run(
+                ["system_profiler", "SPCameraDataType", "-json"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                payload = json.loads(proc.stdout)
+                cams = payload.get("SPCameraDataType", [])
+                if isinstance(cams, list) and cams:
+                    result: list[tuple[int, str]] = []
+                    for idx, cam in enumerate(cams):
+                        name = cam.get("_name") or f"Camera {idx + 1}" if isinstance(cam, dict) else f"Camera {idx + 1}"
+                        result.append((idx, str(name)))
+                    return result
+        except Exception:
+            pass
+        return [(0, "Built-in Camera")]
+
     try:
         from PySide6.QtMultimedia import QMediaDevices
 
